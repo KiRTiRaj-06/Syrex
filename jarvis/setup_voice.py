@@ -1,41 +1,52 @@
-"""Install offline voice dependencies and the small English recognizer locally."""
+"""Install locally hosted Whisper and project-local dependencies."""
+import hashlib
 import importlib.util
 import subprocess
 import sys
+import time
 import urllib.request
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MODEL_NAME = "vosk-model-small-en-us-0.15"
+REVISION = "536b0662742c02347bc0e980a01041f333bce120"
+MODEL_SHA = "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
 
 
 def setup():
-    packages = ROOT / ".voice_packages"
+    packages = ROOT / ".speech_packages"
     sys.path.insert(0, str(packages))
-    if any(importlib.util.find_spec(name) is None for name in ("vosk", "sounddevice")):
+    if any(importlib.util.find_spec(name) is None for name in ("faster_whisper", "sounddevice")):
         subprocess.run([sys.executable, "-m", "pip", "install", "--target", str(packages),
                         "-r", str(ROOT / "requirements-voice.txt")], check=True)
-    models = ROOT / ".voice_models"
-    destination = models / MODEL_NAME
-    if not (destination / "ready").exists():
-        models.mkdir(exist_ok=True)
-        archive = models / (MODEL_NAME + ".zip")
-        print("Downloading the offline English voice model (about 40 MB)...", flush=True)
-        request = urllib.request.Request(f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip")
-        with urllib.request.urlopen(request, timeout=60) as response, archive.open("wb") as output:
+    target = ROOT / ".voice_models" / "whisper-small"
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin"):
+        path = target / name
+        if path.exists():
+            if name != "model.bin":
+                continue
+            with path.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() == MODEL_SHA:
+                    continue
+        url = f"https://huggingface.co/Systran/faster-whisper-small/resolve/{REVISION}/{name}"
+        temporary = path.with_suffix(path.suffix + ".download")
+        print(f"Downloading {name} (Whisper model is about 484 MB)...", flush=True)
+        with urllib.request.urlopen(url, timeout=60) as response, temporary.open("wb") as output:
+            received = 0
+            last = time.monotonic()
             while data := response.read(1024 * 1024):
                 output.write(data)
-        with zipfile.ZipFile(archive) as bundle:
-            for member in bundle.infolist():
-                if not (models / member.filename).resolve().is_relative_to(models.resolve()):
-                    raise RuntimeError("Unsafe archive path")
-            bundle.extractall(models)
-        if not (destination / "am" / "final.mdl").exists():
-            raise RuntimeError("The voice model archive was incomplete.")
-        (destination / "ready").write_text(MODEL_NAME, encoding="utf-8")
-        archive.unlink()
-    print("Offline voice is ready. Restart Jarvis to use Talk and spoken replies.", flush=True)
+                received += len(data)
+                if time.monotonic() - last >= 5:
+                    print(f"{name}: {received / 1e6:.0f} MB", flush=True)
+                    last = time.monotonic()
+        if name == "model.bin":
+            with temporary.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() != MODEL_SHA:
+                    raise RuntimeError("Voice model checksum mismatch. Run setup again.")
+        temporary.replace(path)
+    (target / "ready").write_text(REVISION, encoding="ascii")
+    print("Whisper voice recognition is installed. Restart SYREX.", flush=True)
 
 
 if __name__ == "__main__":

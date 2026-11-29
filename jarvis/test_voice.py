@@ -3,7 +3,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from core import Cancelled, JarvisError
+from core import Cancelled, SyrexError
 from voice import Listener, Speaker, SPEAK_SCRIPT, speech_text
 
 
@@ -24,51 +24,80 @@ class VoiceTests(unittest.TestCase):
                 listener.listen(cancel, threading.Event())
             prepare.assert_not_called()
 
-    def make_audio(self, listener, cancel=None, silence=False):
-        vosk, audio = Mock(), Mock()
-        audio.PortAudioError = type("PortAudioError", (Exception,), {})
-        audio.query_devices.return_value = {"default_samplerate": 16000}
-        recognizer = vosk.KaldiRecognizer.return_value
-        recognizer.AcceptWaveform.return_value = True
-        recognizer.Result.return_value = json.dumps({"text": "open notepad"})
-        recognizer.FinalResult.return_value = json.dumps({"text": ""})
-        stream = Mock()
-
-        def open_stream(**kwargs):
-            stream.__enter__ = Mock(return_value=stream)
-            stream.__exit__ = Mock(return_value=False)
-            if cancel:
-                cancel.set()
-            if not silence:
-                kwargs["callback"](b"\x00" * 3200, 1600, None, False)
-            return stream
-        audio.RawInputStream.side_effect = open_stream
-        return vosk, audio, stream
-
-    def test_transcription_closes_microphone(self):
+    def test_done_retains_audio_and_closes_microphone(self):
+        import numpy as np
         listener = Listener()
-        vosk, audio, stream = self.make_audio(listener)
-        with patch.object(listener, "prepare", return_value=(vosk, audio)):
-            result = listener.listen(threading.Event(), threading.Event())
-        self.assertEqual(result, "open notepad")
+        sd = Mock()
+        sd.PortAudioError = type("PortAudioError", (Exception,), {})
+        sd.query_devices.return_value = {"default_samplerate":16000}
+        stream = Mock()
+        stream.__enter__ = Mock(return_value=stream)
+        stream.__exit__ = Mock(return_value=False)
+        finish = threading.Event()
+        def open_stream(**kwargs):
+            kwargs["callback"](b"\x01\x00" * 1600,1600,None,False)
+            finish.set()
+            return stream
+        sd.RawInputStream.side_effect = open_stream
+        with patch.object(listener,"prepare",return_value=(np,sd)), patch.object(listener,"transcribe",return_value="Open Notepad") as transcribe:
+            result=listener.listen(threading.Event(),finish)
+        self.assertEqual(result,"Open Notepad")
+        self.assertEqual(len(transcribe.call_args.args[0]),1600)
         stream.__exit__.assert_called_once()
 
     def test_cancel_during_capture_discards_command(self):
-        listener = Listener()
-        cancel = threading.Event()
-        vosk, audio, stream = self.make_audio(listener, cancel=cancel)
-        with patch.object(listener, "prepare", return_value=(vosk, audio)):
+        import numpy as np
+        listener=Listener()
+        sd=Mock()
+        sd.PortAudioError=type("PortAudioError",(Exception,),{})
+        stream=Mock()
+        stream.__enter__=Mock(return_value=stream)
+        stream.__exit__=Mock(return_value=False)
+        cancel=threading.Event()
+        def open_stream(**kwargs):
+            cancel.set()
+            return stream
+        sd.RawInputStream.side_effect=open_stream
+        with patch.object(listener,"prepare",return_value=(np,sd)), patch.object(listener,"transcribe") as transcribe:
             with self.assertRaises(Cancelled):
-                listener.listen(cancel, threading.Event())
+                listener.listen(cancel,threading.Event())
+            transcribe.assert_not_called()
         stream.__exit__.assert_called_once()
 
-    def test_silence_never_creates_command(self):
-        listener = Listener()
-        vosk, audio, stream = self.make_audio(listener, silence=True)
-        with patch.object(listener, "prepare", return_value=(vosk, audio)):
-            with self.assertRaises(JarvisError):
-                listener.listen(threading.Event(), threading.Event(), max_seconds=0)
-        stream.__exit__.assert_called_once()
+    def test_silence_never_reaches_transcription_model(self):
+        import numpy as np
+        listener=Listener()
+        listener.model=Mock()
+        with patch.object(listener,"prepare",return_value=(np,Mock())), patch("speech_recognition.speech_regions",return_value=[]):
+            with self.assertRaises(SyrexError):
+                listener.transcribe(np.zeros(16000,dtype=np.float32),16000,threading.Event())
+        listener.model.transcribe.assert_not_called()
+
+    def test_short_pause_does_not_cut_off_utterance(self):
+        from speech_recognition import pause_finished
+        self.assertFalse(pause_finished([{"start":0,"end":16000}],32000,2.0))
+        self.assertTrue(pause_finished([{"start":0,"end":16000}],48000,2.0))
+        self.assertFalse(pause_finished([{"start":0,"end":16000},{"start":32000,"end":64000}],80000,2.0))
+
+    def test_resampling_preserves_duration_and_signal(self):
+        import numpy as np
+        from speech_recognition import resample_audio
+        signal=np.sin(np.arange(48000)*2*np.pi*440/48000).astype(np.float32)*.1
+        result=resample_audio(signal,48000)
+        self.assertEqual(len(result),16000)
+        self.assertGreater(float(np.max(np.abs(result))),.09)
+
+    def test_missing_selected_device_does_not_silently_switch(self):
+        from speech_recognition import resolve_device
+        with patch("speech_recognition.input_devices",return_value=[]):
+            with self.assertRaises(SyrexError):
+                resolve_device("Missing headset")
+
+    def test_voice_punctuation_does_not_break_page_find(self):
+        from speech_recognition import clean_voice_command
+        self.assertEqual(clean_voice_command("Find on this page Claude."), "Find on this page Claude")
+        self.assertEqual(clean_voice_command('Find on this page "Claude."'), 'Find on this page "Claude."')
+        self.assertEqual(clean_voice_command("Write prompt Hello."), "Write prompt Hello.")
 
     @patch("voice.subprocess.Popen")
     def test_speech_passes_untrusted_text_as_data(self, popen):

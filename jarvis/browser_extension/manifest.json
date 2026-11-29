@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "SYREX Browser Link",
+  "version": "0.3.0",
+  "description": "Connect your current browser tab to the SYREX assistant on this computer.",
+  "minimum_chrome_version": "120",
+  "permissions": ["tabs", "scripting", "storage", "alarms"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "SYREX Browser Link", "default_popup": "popup.html"}
+}

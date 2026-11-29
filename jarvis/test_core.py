@@ -3,13 +3,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from core import Applications, Assistant, Cancelled, JarvisError, open_url, parse_feed, route, search
+from core import Applications, Assistant, Cancelled, SyrexError, open_url, parse_feed, route, search
 
 
 class Commands(unittest.TestCase):
     def test_natural_commands(self):
         cases = {
-            "Jarvis, could you please open Chrome?": ("open", "Chrome"),
+            "Syrex, could you please open Chrome?": ("open", "Chrome"),
             "I want you to open Notepad": ("open", "Notepad"),
             "Search on Google for astronomy": ("search", "astronomy"),
             "open browser and search for Python tutorials": ("search", "Python tutorials"),
@@ -30,7 +30,7 @@ class Commands(unittest.TestCase):
 
     def test_reject_executable_url(self):
         for url in ("file:///C:/Windows/notepad.exe", "javascript:alert(1)", "https://"):
-            with self.assertRaises(JarvisError):
+            with self.assertRaises(SyrexError):
                 open_url(url)
 
     @patch("core.os.startfile")
@@ -87,7 +87,7 @@ class Commands(unittest.TestCase):
     def test_incomplete_stream_is_not_saved(self, opener):
         opener.return_value.open.return_value = io.BytesIO(b'{"message":{"content":"partial"}}\n')
         assistant = Assistant()
-        with self.assertRaises(JarvisError):
+        with self.assertRaises(SyrexError):
             assistant.chat("Hi", threading.Event())
         self.assertEqual(assistant.history, [])
 

@@ -25,7 +25,7 @@ FEEDS = {
     "business": "https://feeds.bbci.co.uk/news/business/rss.xml",
     "india": "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml",
 }
-SYSTEM = """You are Jarvis, a helpful local Windows assistant. Answer clearly and honestly.
+SYSTEM = """You are SYREX, a helpful local Windows assistant. Answer clearly and honestly.
 You answer from a downloaded model's learned knowledge; it may be outdated or wrong.
 You have no live web access in this conversation. Never invent current news, prices,
 weather, sports scores, citations, or claims of having opened apps or performed actions.
@@ -34,11 +34,11 @@ Only the separate command handler can perform actions. Do not output shell comma
 as though they have been executed. Keep answers concise unless asked for detail."""
 
 
-class JarvisError(Exception):
+class SyrexError(Exception):
     pass
 
 
-class Cancelled(JarvisError):
+class Cancelled(SyrexError):
     pass
 
 
@@ -66,9 +66,9 @@ def model_names():
 def open_url(url: str):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise JarvisError("Only valid HTTP and HTTPS websites can be opened.")
+        raise SyrexError("Only valid HTTP and HTTPS websites can be opened.")
     if not webbrowser.open(url, new=2):
-        raise JarvisError("Windows could not open your default browser.")
+        raise SyrexError("Windows could not open your default browser.")
 
 
 class Applications:
@@ -90,7 +90,7 @@ class Applications:
                 records = [records]
             self.apps = {a["Name"]: a["AppID"] for a in records if a.get("AppID")}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            raise JarvisError("Could not read installed apps. Try refreshing the app list.") from exc
+            raise SyrexError("Could not read installed apps. Try refreshing the app list.") from exc
         return sorted(self.apps, key=str.casefold)
 
     def launch(self, name: str):
@@ -156,17 +156,17 @@ def parse_feed(data: bytes, limit=6):
 
 
 def headlines(category="world"):
-    request = urllib.request.Request(FEEDS[category], headers={"User-Agent": "JarvisDesktop/0.1"})
+    request = urllib.request.Request(FEEDS[category], headers={"User-Agent": "SyrexDesktop/0.1"})
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             data = response.read(2_000_001)
         if len(data) > 2_000_000:
-            raise JarvisError("The news feed was unexpectedly large. Please try again later.")
+            raise SyrexError("The news feed was unexpectedly large. Please try again later.")
         articles = parse_feed(data)
     except (OSError, urllib.error.URLError, ET.ParseError) as exc:
-        raise JarvisError("I couldn't fetch live news. Check your internet connection and try again.") from exc
+        raise SyrexError("I couldn't fetch live news. Check your internet connection and try again.") from exc
     if not articles:
-        raise JarvisError("The publisher returned no usable headlines. Please try again later.")
+        raise SyrexError("The publisher returned no usable headlines. Please try again later.")
     now = datetime.now().astimezone().strftime("%d %b %Y, %I:%M %p %Z")
     body = [f"BBC News · {category.title()}\nFetched {now}\nPublisher updates may be delayed."]
     links = []
@@ -179,11 +179,45 @@ def headlines(category="world"):
 def route(text: str):
     """Conservative explicit commands keep model output away from executable actions."""
     clean = text.strip()
-    clean = re.sub(r"^(?:hey\s+)?jarvis[,!:\s]+", "", clean, flags=re.I)
+    clean = re.sub(r"^(?:hey\s+)?(?:syrex|sy\s+rex|jarvis)[,!:\s]+", "", clean, flags=re.I)
     clean = re.sub(r"^(?:i\s+want\s+(?:you\s+)?to|i(?:'d|\s+would)\s+like\s+(?:you\s+)?to)\s+", "", clean, flags=re.I)
     clean = re.sub(r"^(?:please\s+|(?:can|could|would)\s+you\s+)+", "", clean, flags=re.I)
     clean = re.sub(r"\s+please[.!?]*$", "", clean, flags=re.I)
     command = clean.rstrip(".!?").strip()
+    def unquote(value):
+        value = value.strip()
+        if len(value) >= 2 and (value[0], value[-1]) in ((chr(34), chr(34)), ("'", "'"), ("“", "”")):
+            value = value[1:-1]
+        return value
+    # Browser payloads use clean, rather than punctuation-stripped command, so a
+    # dictated/typed prompt retains punctuation and quoted text exactly.
+    match = re.fullmatch(r"(?:open|start|create)\s+(?:a\s+)?new\s+chat\s+(?:and|then)\s+(?:write|type|right)\s+(?:a\s+|the\s+)?(?:prompt|promt)\s*[:\s]\s*(.+)", clean, re.I)
+    if match:
+        return "new_chat_prompt", unquote(match[1])
+    if re.fullmatch(r"(?:open|launch|start)\s+chat\s*gpt", command, re.I):
+        return "open_chatgpt", ""
+    if re.fullmatch(r"(?:open|start|create)\s+(?:a\s+)?new\s+chat(?:\s+in\s+chat\s*gpt)?", command, re.I):
+        return "new_chat", ""
+    match = re.fullmatch(r"(?:write|type|right)\s+(?:a\s+|the\s+)?(?:prompt|promt)\s*[:\s]\s*(.+)", clean, re.I)
+    if match:
+        return "write_prompt", unquote(match[1])
+    if re.fullmatch(r"(?:send|submit)\s+(?:the\s+|my\s+)?prompt", command, re.I):
+        return "send_prompt", ""
+    if command.casefold() in ("what page is open", "which page is open", "current page", "show current page"):
+        return "page_info", ""
+    match = re.fullmatch(r"(?:search|look)\s+(?:this|the|current)\s+(?:website|site)\s+(?:for\s+)?(.+)", clean, re.I)
+    if match:
+        return "search_site", unquote(match[1])
+    match = re.fullmatch(r"(?:type|write)\s+(?:in|into)\s+(?:the\s+)?search\s*(?:bar|box)\s*[:\s]\s*(.+)", clean, re.I)
+    if match:
+        return "write_search", unquote(match[1])
+    match = re.fullmatch(r"(?:find|search)\s+(?:(?:on|in)\s+)?(?:this|the|current)\s+(?:web\s*)?page\s+(?:for\s+)?(.+)", clean, re.I)
+    if not match:
+        match = re.fullmatch(r"(?:find|search\s+for)\s+(.+?)\s+(?:on|in)\s+(?:this|the|current)\s+(?:web\s*)?page", clean, re.I)
+    if not match:
+        match = re.fullmatch(r"find\s+(.+)", clean, re.I)
+    if match:
+        return "find_page", unquote(match[1])
     match = re.fullmatch(r"(?:open|launch|start)\s+(.+)", command, re.I)
     if match:
         target = match[1].strip()
@@ -210,8 +244,9 @@ def route(text: str):
 
 
 class Assistant:
-    def __init__(self):
+    def __init__(self, browser=None):
         self.apps = Applications()
+        self.browser = browser
         self.history = []
         self.model = MODEL
 
@@ -219,6 +254,19 @@ class Assistant:
         if cancel.is_set():
             raise Cancelled("Stopped.")
         action, value = route(text)
+        browser_actions = {"open_chatgpt", "new_chat", "write_prompt", "send_prompt", "find_page",
+                           "search_site", "write_search", "page_info", "new_chat_prompt"}
+        if action in browser_actions:
+            if self.browser is None:
+                raise SyrexError("Browser control needs the SYREX desktop app and Browser Link extension.")
+            if action == "new_chat_prompt":
+                opened = self.browser.perform("new_chat", "", cancel)
+                try:
+                    drafted = self.browser.perform("write_prompt", value, cancel)
+                except SyrexError as exc:
+                    raise SyrexError(opened.text + "\nThe prompt was not confirmed: " + str(exc)) from exc
+                return Reply(opened.text + "\n\n" + drafted.text)
+            return self.browser.perform(action, value, cancel)
         if action == "open":
             return self.apps.launch(value)
         if action in ("search", "news_search"):
@@ -228,7 +276,7 @@ class Assistant:
         if action == "apps":
             return Reply("Installed applications:\n" + "\n".join(sorted(self.apps.apps)))
         if action == "help":
-            return Reply("Try these commands:\n\nOpen Notepad\nOpen Chrome\nOpen browser and search for Python tutorials\nSearch for black holes\nNews\nNews technology\nNews India\nNews about space exploration\nExplain how a CPU works\n\nKnowledge answers use your local model. News and web searches need the internet. News is fetched on request, not continuously monitored.")
+            return Reply("Try these commands:\n\nOpen Notepad\nOpen ChatGPT\nOpen new chat\nWrite prompt \"What is the best AI today?\"\nSend prompt\nFind on this page Claude\nSearch this website for Claude description\nType in the search bar Claude description\nSearch the web for Claude description\nWhat page is open\nNews India\nExplain how a CPU works\n\nEnable Browser Link once for browser actions. Prompts are drafted first; only 'send prompt' submits them. Page finding is a literal text search. Knowledge answers use your local model; news and websites need internet.")
         return self.chat(value, cancel, on_token)
 
     def chat(self, text: str, cancel: threading.Event, on_token=None):
@@ -250,7 +298,7 @@ class Assistant:
                         continue
                     event = json.loads(line)
                     if event.get("error"):
-                        raise JarvisError(str(event["error"]))
+                        raise SyrexError(str(event["error"]))
                     token = event.get("message", {}).get("content", "")
                     chunks.append(token)
                     if event.get("done"):
@@ -258,25 +306,25 @@ class Assistant:
                         break
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise JarvisError(f"The model {self.model} isn't installed. Use Set up local AI, then Check AI.") from exc
-            raise JarvisError(f"The local AI service returned HTTP {exc.code}. Try restarting it.") from exc
+                raise SyrexError(f"The model {self.model} isn't installed. Use Set up local AI, then Check AI.") from exc
+            raise SyrexError(f"The local AI service returned HTTP {exc.code}. Try restarting it.") from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise JarvisError("Local AI is unavailable. Use Set up local AI first. App commands, web search, and news work without it.") from exc
+            raise SyrexError("Local AI is unavailable. Use Set up local AI first. App commands, web search, and news work without it.") from exc
         except (ValueError, KeyError) as exc:
-            raise JarvisError("The local model returned an invalid response.") from exc
+            raise SyrexError("The local model returned an invalid response.") from exc
         if cancel.is_set():
             raise Cancelled("Stopped.")
         if not done:
-            raise JarvisError("The local model disconnected before completing its answer. Try again.")
+            raise SyrexError("The local model disconnected before completing its answer. Try again.")
         answer = "".join(chunks).strip()
         # Some Qwen runtime versions place reasoning in content even when think=False.
         # Buffer until completion so these internal notes never reach the UI/history.
         if "</think>" in answer:
             answer = answer.rsplit("</think>", 1)[1].strip()
         elif "<think>" in answer:
-            raise JarvisError("The model did not finish its answer. Please try a shorter question.")
+            raise SyrexError("The model did not finish its answer. Please try a shorter question.")
         if not answer:
-            raise JarvisError("The model returned an empty answer. Please try again.")
+            raise SyrexError("The model returned an empty answer. Please try again.")
         if on_token:
             on_token(answer)
         self.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": answer}])

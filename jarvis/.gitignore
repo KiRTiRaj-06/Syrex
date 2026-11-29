@@ -6,3 +6,9 @@ __pycache__/
 .voice_packages/
 .voice_models/
 .voice_test/
+.browser_token
+.browser_extension/
+.browser_test/
+.test_packages/
+.speech_packages/
+voice_settings.json

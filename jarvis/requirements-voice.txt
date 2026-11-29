@@ -1,2 +1,2 @@
-vosk==0.3.45
+faster-whisper==1.2.1
 sounddevice==0.5.3

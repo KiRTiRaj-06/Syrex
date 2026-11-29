@@ -83,7 +83,7 @@ def setup():
                     previous, last = status, time.monotonic()
         if MODEL not in model_names():
             raise RuntimeError("Model download did not complete. Run setup again to resume.")
-        print("Local AI is ready. Open Jarvis and click Check AI.", flush=True)
+        print("Local AI is ready. Open Syrex and click Check AI.", flush=True)
     finally:
         service.close()
 

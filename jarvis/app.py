@@ -1,4 +1,4 @@
-"""Jarvis desktop UI with optional offline voice input and spoken replies."""
+"""Syrex desktop UI with optional offline voice input and spoken replies."""
 import os
 import queue
 import subprocess
@@ -7,9 +7,11 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from core import Assistant, Cancelled, JarvisError, MODEL, ROOT, model_names, open_url
+from core import Assistant, Cancelled, SyrexError, MODEL, ROOT, model_names, open_url
 from local_runtime import LocalRuntime
 from voice import Listener, Speaker
+from browser_bridge import BrowserBridge
+from speech_recognition import load_settings, save_settings, input_devices
 
 BG = "#0c1220"
 PANEL = "#141e30"
@@ -18,10 +20,11 @@ MUTED = "#a1b1c9"
 ACCENT = "#64dfcf"
 
 
-class JarvisWindow:
+class SyrexWindow:
     def __init__(self, root):
         self.root = root
-        self.assistant = Assistant()
+        self.browser = BrowserBridge()
+        self.assistant = Assistant(browser=self.browser)
         self.runtime = LocalRuntime()
         self.events = queue.Queue()
         self.cancel = threading.Event()
@@ -30,6 +33,8 @@ class JarvisWindow:
         self.job = 0
         self.link_count = 0
         self.listener = Listener()
+        self.voice_settings = load_settings()
+        self.voice_dialog = None
         self.speaker = Speaker()
         self.listening = False
         self.speaking = False
@@ -37,7 +42,8 @@ class JarvisWindow:
         self.speech_id = 0
         self.listen_cancel = threading.Event()
         self.listen_finish = threading.Event()
-        root.title("JARVIS · Your desktop assistant")
+        self.browser_tick = 0
+        root.title("SYREX · Your desktop assistant")
         root.geometry("1100x760")
         root.minsize(850, 600)
         root.configure(bg=BG)
@@ -49,8 +55,8 @@ class JarvisWindow:
         sidebar = tk.Frame(root, bg=PANEL, width=250, padx=22, pady=24)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
-        self.label(sidebar, "J A R V I S", font=("Segoe UI", 23, "bold"), fg=ACCENT).pack(anchor="w")
-        self.label(sidebar, "DESKTOP ASSISTANT / V0.2", font=("Segoe UI", 8), fg=MUTED).pack(anchor="w", pady=(3, 24))
+        self.label(sidebar, "S Y R E X", font=("Segoe UI", 23, "bold"), fg=ACCENT).pack(anchor="w")
+        self.label(sidebar, "DESKTOP ASSISTANT / V0.4", font=("Segoe UI", 8), fg=MUTED).pack(anchor="w", pady=(3, 24))
         self.label(sidebar, "QUICK ACTIONS", fg=MUTED).pack(anchor="w", pady=(0, 10))
         for label, command in [("Open browser", "open browser"), ("World headlines", "news"),
                                ("Technology news", "news technology"), ("What can I ask?", "help")]:
@@ -70,26 +76,33 @@ class JarvisWindow:
 
         main = tk.Frame(root, bg=BG, padx=26, pady=24)
         main.pack(side="right", fill="both", expand=True)
-        self.label(main, "What shall we do?", bg=BG, font=("Segoe UI", 24, "bold")).pack(anchor="w")
-        self.label(main, "Local knowledge. Useful actions. Fresh headlines.", bg=BG, fg=MUTED).pack(anchor="w", pady=(5, 14))
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(4, weight=1)
+        self.label(main, "What shall we do?", bg=BG, font=("Segoe UI", 24, "bold")).grid(row=0, column=0, sticky="w")
+        self.label(main, "Local knowledge. Useful actions. Fresh headlines.", bg=BG, fg=MUTED).grid(row=1, column=0, sticky="w", pady=(5, 14))
         controls = tk.Frame(main, bg=BG)
-        controls.pack(fill="x", pady=(0, 14))
+        controls.grid(row=2, column=0, sticky="ew", pady=(0, 14))
         self.ai_status = self.label(controls, "Checking local AI…", bg=BG, fg=ACCENT)
         self.ai_status.pack(side="left")
         self.button(controls, "Check AI", self.check_ai).pack(side="right", padx=(6, 0))
         self.button(controls, "Set up local AI", self.setup).pack(side="right")
+        browser_bar = tk.Frame(main, bg=BG)
+        browser_bar.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        self.browser_status = self.label(browser_bar, "Browser link · Starting...", bg=BG, fg=MUTED)
+        self.browser_status.pack(side="left")
+        self.button(browser_bar, "Browser setup", self.browser_setup).pack(side="right")
         self.chat = ScrolledText(main, bg=PANEL, fg=INK, insertbackground=INK, relief="flat",
                                  wrap="word", height=10, padx=18, pady=18, font=("Segoe UI", 11), state="disabled")
-        self.chat.pack(fill="both", expand=True)
+        self.chat.grid(row=4, column=0, sticky="nsew")
         self.chat.tag_configure("speaker", foreground=ACCENT, font=("Segoe UI", 10, "bold"))
         self.chat.tag_configure("muted", foreground=MUTED)
-        self.append("JARVIS\n", "speaker")
+        self.append("SYREX\n", "speaker")
         self.append("Ready when you are. Try ‘open Notepad’, ‘search for astronomy’, or ‘news’.\n\n"
-                    "Click Talk to give a voice command in English, then pause. Your microphone is used only while listening.\n\n")
+                    "Click Talk, speak a complete English command, then pause or click Done. Review the transcript in the message box and press Send. Voice settings lets you choose a microphone or enable automatic sending.\n\n")
         self.status = self.label(main, "Ready · Type a message or click Talk", bg=BG, fg=MUTED)
-        self.status.pack(anchor="w", pady=(12, 8))
+        self.status.grid(row=5, column=0, sticky="w", pady=(12, 8))
         compose = tk.Frame(main, bg=BG)
-        compose.pack(fill="x")
+        compose.grid(row=6, column=0, sticky="ew")
         self.input = tk.Entry(compose, bg=PANEL, fg=INK, insertbackground=INK,
                               relief="flat", font=("Segoe UI", 12))
         self.input.pack(side="left", fill="x", expand=True, ipady=12)
@@ -99,21 +112,27 @@ class JarvisWindow:
         self.stop = self.button(compose, "Stop", self.stop_reply)
         self.stop.pack(side="left", padx=(8, 0), ipady=5)
         self.stop.configure(state="disabled")
+        self.mic_level = ttk.Progressbar(main, mode="determinate", maximum=100)
+        self.mic_level.grid(row=7, column=0, sticky="ew", pady=(6, 0))
         voice_bar = tk.Frame(main, bg=BG)
-        voice_bar.pack(fill="x", pady=(10, 0))
+        voice_bar.grid(row=8, column=0, sticky="ew", pady=(10, 0))
         self.talk = self.button(voice_bar, "Talk", self.toggle_listening)
         self.talk.pack(side="left")
+        self.voice_button = self.button(voice_bar, "Voice settings", self.open_voice_settings)
+        self.voice_button.pack(side="left", padx=(6, 0))
         self.speak_enabled = tk.BooleanVar(value=True)
         tk.Checkbutton(voice_bar, text="Speak replies", variable=self.speak_enabled,
                        command=self.toggle_speech, bg=BG, fg=INK, selectcolor=PANEL,
                        activebackground=BG, activeforeground=INK,
-                       font=("Segoe UI", 10)).pack(side="left", padx=12)
-        self.button(voice_bar, "Clear conversation", self.clear).pack(side="right")
+                       font=("Segoe UI", 10)).pack(side="left", padx=6)
+        self.button(voice_bar, "Clear", self.clear).pack(side="right")
         root.bind("<Escape>", lambda _: self.stop_reply())
         self.names = []
         self.input.focus_set()
         self.discover()
         self.check_ai()
+        self.background(self.browser.start, "browser_started")
+        self.background(self.listener.prepare, "voice_ready")
         self.root.after(50, self.poll)
 
     def label(self, parent, text, **kwargs):
@@ -168,6 +187,63 @@ class JarvisWindow:
         except OSError as exc:
             messagebox.showerror("Local AI setup", str(exc))
 
+    def browser_setup(self):
+        try:
+            from build_browser_extension import build
+            build()
+            os.startfile(str(ROOT / "Browser setup.html"))
+        except OSError as exc:
+            messagebox.showerror("Browser setup", str(exc))
+
+    def open_voice_settings(self):
+        if self.busy or self.listening:
+            return
+        if self.voice_dialog is not None and self.voice_dialog.winfo_exists():
+            self.voice_dialog.lift()
+            return
+        dialog = self.voice_dialog = tk.Toplevel(self.root)
+        dialog.title("SYREX · Voice settings")
+        dialog.geometry("650x440")
+        dialog.resizable(False, False)
+        dialog.configure(bg=PANEL)
+        dialog.transient(self.root)
+        body = tk.Frame(dialog, bg=PANEL, padx=22, pady=20)
+        body.pack(fill="both", expand=True)
+        self.label(body, "Offline voice · Whisper", font=("Segoe UI", 17, "bold"), fg=ACCENT).pack(anchor="w")
+        self.label(body, "Microphone").pack(anchor="w", pady=(16, 4))
+        microphone = tk.StringVar(value=self.voice_settings["microphone"])
+        self.microphone_box = ttk.Combobox(body, textvariable=microphone, state="readonly",
+                                          values=[microphone.get()], width=75)
+        self.microphone_box.pack(fill="x")
+        self.label(body, "Choose the input you speak into. Headphones may still use the laptop mic.",
+                   fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(5, 12))
+        self.label(body, "Pause before finishing (seconds)").pack(anchor="w")
+        pause = tk.DoubleVar(value=self.voice_settings["pause_seconds"])
+        tk.Scale(body, variable=pause, from_=1, to=4, resolution=.5, orient="horizontal",
+                 bg=PANEL, fg=INK, highlightthickness=0, troughcolor=BG, length=350).pack(anchor="w")
+        manual = tk.BooleanVar(value=self.voice_settings["manual_finish"])
+        automatic = tk.BooleanVar(value=self.voice_settings["auto_send"])
+        for label, variable in [("Keep listening until I click Done (up to 30 seconds)", manual),
+                                ("Run recognized commands automatically", automatic)]:
+            tk.Checkbutton(body, text=label, variable=variable, bg=PANEL, fg=INK,
+                           activebackground=PANEL, activeforeground=INK, selectcolor=BG,
+                           font=("Segoe UI", 10)).pack(anchor="w", pady=3)
+        self.label(body, "Leave automatic sending off to review and correct misheard words.",
+                   fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=8)
+
+        def save():
+            updated = {"microphone": microphone.get(), "pause_seconds": pause.get(),
+                       "manual_finish": manual.get(), "auto_send": automatic.get()}
+            try:
+                save_settings(updated)
+            except OSError as exc:
+                messagebox.showerror("Voice settings", str(exc), parent=dialog)
+                return
+            self.voice_settings = updated
+            dialog.destroy()
+        self.button(body, "Save", save).pack(anchor="e")
+        self.background(input_devices, "microphones")
+
     def submit(self, text=None):
         if self.busy or self.listening:
             return
@@ -186,11 +262,12 @@ class JarvisWindow:
         cancel = self.cancel
         self.send.configure(state="disabled")
         self.talk.configure(state="disabled")
+        self.voice_button.configure(state="disabled")
         self.stop.configure(state="normal")
         self.status.configure(text="Working…")
         self.append("YOU\n", "speaker")
         self.append(text + "\n\n")
-        self.append("JARVIS\n", "speaker")
+        self.append("SYREX\n", "speaker")
 
         def work():
             try:
@@ -198,7 +275,7 @@ class JarvisWindow:
                     lambda token: self.events.put(("token", (job, token))))
                 self.events.put(("reply", (job, reply)))
             except Exception as exc:
-                message = str(exc) if isinstance(exc, (JarvisError, OSError)) else "An unexpected error occurred. Please try again."
+                message = str(exc) if isinstance(exc, (SyrexError, OSError)) else "An unexpected error occurred. Please try again."
                 self.events.put(("error", (job, message)))
         threading.Thread(target=work, daemon=True).start()
 
@@ -206,7 +283,7 @@ class JarvisWindow:
         self.stop_audio()
         if self.listening:
             self.listen_cancel.set()
-            self.status.configure(text="Cancelling microphone input...")
+            self.status.configure(text="Cancelling voice request...")
             self.talk.configure(state="disabled")
             return
         if not self.busy:
@@ -221,6 +298,7 @@ class JarvisWindow:
         self.send.configure(state="normal")
         self.stop.configure(state="disabled")
         self.talk.configure(state="normal")
+        self.voice_button.configure(state="normal")
         self.status.configure(text="Ready · Type a message or click Talk")
         self.input.focus_set()
 
@@ -262,14 +340,18 @@ class JarvisWindow:
         cancel = self.listen_cancel = threading.Event()
         finish = self.listen_finish = threading.Event()
         self.send.configure(state="disabled")
+        self.voice_button.configure(state="disabled")
+        self.mic_level["value"] = 0
         self.talk.configure(text="Done", state="normal")
         self.stop.configure(state="normal")
         self.status.configure(text="Preparing offline microphone input...")
+        settings = dict(self.voice_settings)
 
         def work():
             try:
                 text = self.listener.listen(cancel, finish,
-                    lambda kind, text: self.events.put(("voice_update", (listen_id, kind, text))))
+                    lambda kind, text: self.events.put(("voice_update", (listen_id, kind, text))),
+                    settings=settings)
                 self.events.put(("voice_done", (listen_id, text, None)))
             except Exception as exc:
                 self.events.put(("voice_done", (listen_id, "", str(exc))))
@@ -282,6 +364,8 @@ class JarvisWindow:
         self.talk.configure(text="Talk", state="normal")
         self.send.configure(state="normal")
         self.stop.configure(state="disabled")
+        self.voice_button.configure(state="normal")
+        self.mic_level["value"] = 0
         if self.listen_cancel.is_set():
             self.status.configure(text="Voice input cancelled")
             return
@@ -289,8 +373,14 @@ class JarvisWindow:
             self.append(error + "\n\n", "muted")
             self.status.configure(text="Voice input stopped · See message above")
             return
-        self.status.configure(text="Heard: " + text[:70])
-        self.submit(text)
+        self.input.delete(0, "end")
+        self.input.insert(0, text)
+        self.input.focus_set()
+        self.input.icursor(0)
+        if self.voice_settings["auto_send"]:
+            self.submit(text)
+        else:
+            self.status.configure(text="Voice captured · Review or edit the message, then press Send")
 
     def link(self, label, url):
         self.link_count += 1
@@ -302,7 +392,7 @@ class JarvisWindow:
     def visit(self, url):
         try:
             open_url(url)
-        except (JarvisError, OSError) as exc:
+        except (SyrexError, OSError) as exc:
             messagebox.showerror("Open website", str(exc))
 
     def poll(self):
@@ -318,10 +408,28 @@ class JarvisWindow:
                     self.ai_status.configure(text=f"Local AI ready · {MODEL}" if MODEL in value else "Local AI · Model needs setup")
                 elif kind == "models_error":
                     self.ai_status.configure(text="Local AI · Setup needed")
+                elif kind == "browser_started_error":
+                    self.append(value + "\n\n", "muted")
+                elif kind == "voice_ready_error":
+                    self.append("Voice: " + value + "\n\n", "muted")
+                elif kind == "microphones":
+                    if self.voice_dialog is not None and self.voice_dialog.winfo_exists():
+                        labels = ["Default Windows microphone"] + [d["label"] for d in value]
+                        if self.voice_settings["microphone"] not in labels:
+                            labels.append(self.voice_settings["microphone"])
+                        self.microphone_box.configure(values=labels)
+                elif kind == "microphones_error":
+                    self.append("Microphone list unavailable: " + value + "\n\n", "muted")
                 elif kind == "voice_update":
                     listen_id, update, text = value
                     if listen_id == self.listen_id and self.listening and not self.listen_cancel.is_set():
-                        self.status.configure(text=("Hearing: " if update == "partial" else "") + text[:85])
+                        if update == "level":
+                            self.mic_level["value"] = text
+                        else:
+                            self.status.configure(text=text[:85])
+                            if update == "transcribing":
+                                self.talk.configure(state="disabled")
+                                self.mic_level["value"] = 0
                 elif kind == "voice_done":
                     self.voice_done(*value)
                 elif kind == "speech_done":
@@ -360,6 +468,9 @@ class JarvisWindow:
                         self.finish()
         except queue.Empty:
             pass
+        self.browser_tick += 1
+        if self.browser_tick % 20 == 0:
+            self.browser_status.configure(text=self.browser.status())
         self.root.after(50, self.poll)
 
     def clear(self):
@@ -378,10 +489,11 @@ class JarvisWindow:
         self.listen_cancel.set()
         self.speaker.stop()
         self.root.destroy()
+        self.browser.close()
         self.runtime.close()
 
 
 if __name__ == "__main__":
     root = tk.Tk()
-    JarvisWindow(root)
+    SyrexWindow(root)
     root.mainloop()

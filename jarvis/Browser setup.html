@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect your browser to SYREX</title>
+<style>
+body{margin:0;background:#0c1220;color:#e2eaf7;font:17px/1.65 system-ui}main{max-width:880px;margin:48px auto;padding:0 24px 64px}
+h1{font-size:36px;line-height:1.2}h2{font-size:23px;margin-top:32px}b,strong,h1{color:#64dfcf}section{background:#141e30;padding:20px 28px;border-radius:12px;margin:20px 0}
+code{background:#22334b;padding:3px 7px;border-radius:4px;overflow-wrap:anywhere}li{margin:12px 0}a{color:#64dfcf}.muted{color:#a1b1c9}
+</style></head><body><main>
+<p class="muted">SYREX / BROWSER LINK</p><h1>Connect the tabs you already use.</h1>
+<p>Enable the local extension once, then use text or voice commands in SYREX. Keep the desktop app running while you use browser control.</p>
+<section><h2>Chrome, Edge, or Brave</h2><ol>
+<li>Open your browser's extensions page: <code>chrome://extensions</code>, <code>edge://extensions</code>, or <code>brave://extensions</code>.</li>
+<li>Turn on <strong>Developer mode</strong>, then choose <strong>Load unpacked</strong>.</li>
+<li>Select this folder:<br><code>D:\DPROJ\jarvis\.browser_extension\chromium</code></li>
+<li>Open a normal website. Click the extension puzzle icon, open <strong>SYREX Browser Link</strong>, and click <strong>Use this tab</strong>.</li>
+<li>The desktop app should show <strong>Browser linked</strong>. It uses the current tab of the most recently selected linked browser.</li>
+</ol><p class="muted">The extension asks to read and change webpages so it can find text and fill the fields you request. Its desktop connection is on this computer only. It doesn't handle sign-in, permission dialogs, or CAPTCHAs.</p></section>
+<section><h2>Try a ChatGPT sequence</h2><ol>
+<li><code>Open ChatGPT</code> — opens ChatGPT in the linked browser.</li>
+<li>Sign in yourself if the site asks.</li>
+<li><code>Open new chat</code></li>
+<li><code>Write prompt "What is the best AI today?"</code> — fills the prompt box and leaves a draft.</li>
+<li><code>Send prompt</code> — explicitly submits that unchanged draft.</li>
+</ol><p>You can also say <code>Open new chat and write prompt "What is the best AI today?"</code>.</p></section>
+<section><h2>Find or search</h2><ul>
+<li><code>Find on this page Claude</code> — finds exact text in the loaded page and returns short surrounding excerpts.</li>
+<li><code>Search this website for Claude description</code> — fills a visible website search box and submits its form when supported.</li>
+<li><code>Type in the search bar Claude description</code> — fills a website search box without submitting.</li>
+<li><code>Search the web for Claude description</code> — opens an ordinary web search.</li>
+<li><code>What page is open</code> — shows the currently selected page.</li>
+</ul><p class="muted">Page finding is literal, not a semantic answer engine. Try “Claude” if “Claude description” is not written on the page. Browser internal pages, PDFs, cross-origin embedded frames, and unusual custom search boxes may not work. SYREX reports what it could verify.</p></section>
+<section><h2>Firefox development package</h2><p>A Firefox package is prepared, but has not been verified in your Firefox installation. Open <code>about:debugging#/runtime/this-firefox</code>, choose <strong>Load Temporary Add-on</strong>, then select <code>D:\DPROJ\jarvis\.browser_extension\firefox\manifest.json</code>. Grant the website access you want through Firefox. Temporary add-ons must be loaded again after Firefox restarts.</p></section>
+<h2>Privacy and stopping</h2><p>Only explicit SYREX commands trigger page actions. The extension sends the current tab's title and URL to the local desktop app, plus short excerpts only when you request a page search. Prompt drafts are kept in browser session memory until sent, the tab is closed, or the browser session ends. No browsing history or page archive is saved by SYREX. Requested searches and submitted prompts go to the website you chose.</p>
+<p><strong>Stop</strong> cancels actions that have not yet been applied. It cannot undo a prompt already sent or a form already submitted. If the page changes while an action is being prepared, SYREX stops and asks you to retry.</p>
+<p class="muted">After an update, click Browser setup in SYREX to rebuild the paired files, then click Reload for the extension. Keep the generated extension folder and pairing file private; the source folder without pairing data is <code>browser_extension</code>.</p>
+</main></body></html>

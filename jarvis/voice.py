@@ -1,22 +1,13 @@
 """Offline microphone transcription and Windows speech synthesis."""
 from __future__ import annotations
 
-import json
 import os
-import queue
 import re
 import subprocess
-import sys
 import threading
-import time
 from pathlib import Path
 
-from core import ROOT, Cancelled, JarvisError
-
-PACKAGES = ROOT / ".voice_packages"
-MODEL_PATH = ROOT / ".voice_models" / "vosk-model-small-en-us-0.15"
-if str(PACKAGES) not in sys.path:
-    sys.path.insert(0, str(PACKAGES))
+from core import ROOT, Cancelled, SyrexError
 
 # Input is data passed over stdin, never interpolated into this PowerShell program.
 SPEAK_SCRIPT = """$ErrorActionPreference = 'Stop'
@@ -94,77 +85,5 @@ class Speaker:
         threading.Thread(target=run, daemon=True).start()
 
 
-class Listener:
-    def __init__(self):
-        self.model = None
 
-    def prepare(self):
-        try:
-            import vosk
-            import sounddevice
-        except ImportError as exc:
-            raise JarvisError("Voice setup is needed. Run Setup voice.cmd, then restart Jarvis.") from exc
-        if not (MODEL_PATH / "ready").exists():
-            raise JarvisError("The offline voice model is missing. Run Setup voice.cmd first.")
-        if self.model is None:
-            vosk.SetLogLevel(-1)
-            self.model = vosk.Model(str(MODEL_PATH))
-        return vosk, sounddevice
-
-    def listen(self, cancel, finish, notify=lambda kind, text: None, max_seconds=20):
-        """Listen once; close the microphone on every exit. No audio is saved."""
-        if cancel.is_set():
-            raise Cancelled("Voice input cancelled.")
-        vosk, sd = self.prepare()
-        if cancel.is_set():
-            raise Cancelled("Voice input cancelled.")
-        frames = queue.Queue(maxsize=60)
-        overflow = threading.Event()
-
-        def callback(data, count, timestamp, status):
-            if status:
-                overflow.set()
-            try:
-                frames.put_nowait(bytes(data))
-            except queue.Full:
-                overflow.set()
-
-        try:
-            device = sd.query_devices(kind="input")
-            rate = int(device["default_samplerate"])
-            recognizer = vosk.KaldiRecognizer(self.model, rate)
-            with sd.RawInputStream(samplerate=rate, blocksize=int(rate * 0.1),
-                                   channels=1, dtype="int16", callback=callback):
-                notify("listening", "Listening... Speak a command, then pause.")
-                started = time.monotonic()
-                previous = ""
-                while time.monotonic() - started < max_seconds:
-                    if cancel.is_set():
-                        raise Cancelled("Voice input cancelled.")
-                    if finish.is_set():
-                        break
-                    if overflow.is_set():
-                        raise JarvisError("Microphone audio was interrupted. Please try again.")
-                    try:
-                        data = frames.get(timeout=0.1)
-                    except queue.Empty:
-                        continue
-                    if recognizer.AcceptWaveform(data):
-                        text = json.loads(recognizer.Result()).get("text", "").strip()
-                        if text:
-                            if cancel.is_set():
-                                raise Cancelled("Voice input cancelled.")
-                            return text
-                    else:
-                        partial = json.loads(recognizer.PartialResult()).get("partial", "")
-                        if partial and partial != previous:
-                            notify("partial", partial)
-                            previous = partial
-                if cancel.is_set():
-                    raise Cancelled("Voice input cancelled.")
-                text = json.loads(recognizer.FinalResult()).get("text", "").strip()
-                if text:
-                    return text
-                raise JarvisError("I didn't catch any speech. Click Talk and try again closer to the microphone.")
-        except sd.PortAudioError as exc:
-            raise JarvisError("Microphone unavailable. Check your default input device and Windows microphone permissions.") from exc
+from speech_recognition import Listener

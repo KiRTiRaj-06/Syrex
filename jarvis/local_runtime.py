@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from core import ROOT, JarvisError, request_json
+from core import ROOT, SyrexError, request_json
 from pathlib import Path
 
 
@@ -29,7 +29,7 @@ class LocalRuntime:
     def start(self):
         with self.lock:
             if self.closed:
-                raise JarvisError("Jarvis is closing.")
+                raise SyrexError("Syrex is closing.")
             try:
                 request_json("/api/tags", timeout=1)
                 return
@@ -37,7 +37,7 @@ class LocalRuntime:
                 pass
             executable = runtime_executable()
             if executable is None:
-                raise JarvisError("Local AI setup is needed.")
+                raise SyrexError("Local AI setup is needed.")
             env = os.environ.copy()
             env.update(OLLAMA_HOST="127.0.0.1:11435", OLLAMA_MODELS=str(ROOT / ".models"),
                        OLLAMA_NO_CLOUD="1")
@@ -53,7 +53,7 @@ class LocalRuntime:
                     if self.process.poll() is not None:
                         break
                     time.sleep(0.25)
-            raise JarvisError("Local AI could not start. See ollama.log in the Jarvis folder.")
+            raise SyrexError("Local AI could not start. See ollama.log in the Syrex folder.")
 
     def close(self):
         with self.lock:
